@@ -1,0 +1,190 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+model User {
+  id        String   @id @default(cuid())
+  username  String   @unique
+  email     String   @unique
+  password  String
+  avatar    String?
+  role      Role     @default(USER)
+  createdAt DateTime @default(now())
+
+  // 封禁 / 禁言 状态
+  isBanned   Boolean    @default(false)
+  banUntil   DateTime?
+  isMuted    Boolean    @default(false)
+  muteUntil  DateTime?
+
+  musics     Music[]
+  likes      Like[]
+  comments   Comment[]
+  commentLikes CommentLike[]
+  messages   Message[]
+
+  // 我关注的人（当前用户作为 follower 的记录）
+  following Follow[] @relation("UserFollowing")
+  // 我的粉丝（当前用户作为 following 的记录）
+  followers Follow[] @relation("UserFollowers")
+
+  reports        Report[] @relation("Reporters")
+  reportedOnUser Report[] @relation("ReportedUsers")
+
+  @@map("users")
+}
+
+model Music {
+  id        String   @id @default(cuid())
+  title     String
+  artist    String
+  url       String?
+  cover     String?
+  userId    String
+  createdAt DateTime @default(now())
+
+  user    User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  likes   Like[]
+  tags    MusicTag[]
+  comments Comment[]
+
+  @@map("musics")
+}
+
+model Like {
+  id        String   @id @default(cuid())
+  userId    String
+  musicId   String
+  createdAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  music Music @relation(fields: [musicId], references: [id], onDelete: Cascade)
+  message Message?
+
+  @@unique([userId, musicId])
+  @@map("likes")
+}
+
+model Tag {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  musics    MusicTag[]
+
+  @@map("tags")
+}
+
+model MusicTag {
+  musicId String
+  tagId   String
+  music   Music @relation(fields: [musicId], references: [id], onDelete: Cascade)
+  tag     Tag   @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([musicId, tagId])
+  @@map("music_tags")
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("UserFollowing", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@map("follows")
+}
+
+model Comment {
+  id              String   @id @default(cuid())
+  content         String
+  userId          String
+  musicId         String
+  parentCommentId String?
+  createdAt       DateTime @default(now())
+
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  music    Music       @relation(fields: [musicId], references: [id], onDelete: Cascade)
+  parent   Comment?    @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies  Comment[]  @relation("CommentReplies")
+  likes    CommentLike[]
+  message  Message?
+  reports  Report[]
+
+  @@map("comments")
+}
+
+model CommentLike {
+  id        String   @id @default(cuid())
+  userId    String
+  commentId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comment Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  message Message?
+
+  @@unique([userId, commentId])
+  @@map("comment_likes")
+}
+
+// 用户收到的通知：回复评论、评论点赞、音乐点赞、举报处理完成
+model Message {
+  id            String    @id @default(cuid())
+  receiverId    String
+  commentId     String?   @unique
+  likeId        String?   @unique
+  commentLikeId String?   @unique
+  reportId      String?   @unique
+  // 举报完成通知内容：被举报对象描述
+  reportTarget  String?
+  readAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  receiver    User         @relation(fields: [receiverId], references: [id], onDelete: Cascade)
+  comment     Comment?     @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  like        Like?        @relation(fields: [likeId], references: [id], onDelete: Cascade)
+  commentLike CommentLike? @relation(fields: [commentLikeId], references: [id], onDelete: Cascade)
+  report      Report?      @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([receiverId, readAt])
+  @@map("messages")
+}
+
+// 举报记录：可举报他人评论或用户主页
+model Report {
+  id          String   @id @default(cuid())
+  reporterId  String
+  reportedUserId String?
+  reportedCommentId String?
+  reasons     String[]
+  detail      String
+  imageUrl    String?
+  status      String   @default("pending")
+  createdAt   DateTime @default(now())
+
+  // 处理记录：确认完成 / 恢复 / 禁言 / 封禁
+  handledAt  DateTime?
+  mutedDays  Int?
+  bannedFor  String?
+
+  reporter     User     @relation("Reporters", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUser User?    @relation("ReportedUsers", fields: [reportedUserId], references: [id], onDelete: SetNull)
+  reportedComment Comment? @relation(fields: [reportedCommentId], references: [id], onDelete: SetNull)
+  messages     Message[]
+
+  @@index([reporterId, createdAt])
+  @@index([status, createdAt])
+  @@map("reports")
+}

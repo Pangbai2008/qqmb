@@ -1,0 +1,585 @@
+# ============================================================
+# QQ-Music 后端接口测试文件
+#
+# 使用方式（任选其一）：
+#   1. VS Code 安装 "REST Client" 扩展（humao.rest-client），
+#      打开本文件，点击每个请求上方的 "Send Request"
+#   2. JetBrains 系列 IDE 原生支持 .http 文件
+#
+# 注意：
+#   - 先启动服务：npm run dev（默认 http://localhost:3000）
+#   - 请按顺序从上到下执行，带 @name 的请求会被后续请求引用
+#   - 依赖关系：管理员登录 -> 用户注册/登录 -> 标签 -> 音乐 -> 点赞
+# ============================================================
+
+@baseUrl = http://localhost:3000
+@contentType = application/json
+
+
+### 0. 健康检查
+# 预期：200 {"status":"ok"}
+GET {{baseUrl}}/health
+
+
+### 1. 管理员登录
+# @name adminLogin
+# 预期：200，返回 token 与干净的用户对象（id 为真实 ID，不含 password）
+POST {{baseUrl}}/api/auth/login
+Content-Type: {{contentType}}
+
+{
+  "identifier": "admin",
+  "password": "admin123456"
+}
+
+
+### 2. 当前登录用户信息
+# 预期：200，username = admin
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+
+### 3. 注册普通用户 1
+# @name registerUser1
+# 预期：201
+POST {{baseUrl}}/api/auth/register
+Content-Type: {{contentType}}
+
+{
+  "username": "testuser1",
+  "email": "test1@qq.local",
+  "password": "test123456"
+}
+
+
+### 4. 重复用户名注册
+# 预期：409 {"error":"用户名或邮箱已被注册"}
+POST {{baseUrl}}/api/auth/register
+Content-Type: {{contentType}}
+
+{
+  "username": "testuser1",
+  "email": "test1b@qq.local",
+  "password": "test123456"
+}
+
+
+### 5. 参数校验失败
+# 预期：400，返回 error=参数校验失败 + details 明细
+POST {{baseUrl}}/api/auth/register
+Content-Type: {{contentType}}
+
+{
+  "username": "x",
+  "email": "bad-email",
+  "password": "1"
+}
+
+
+### 6. 普通用户 1 登录（邮箱登录）
+# @name loginUser1
+# 预期：200
+POST {{baseUrl}}/api/auth/login
+Content-Type: {{contentType}}
+
+{
+  "identifier": "test1@qq.local",
+  "password": "test123456"
+}
+
+
+### 7. 错误密码登录
+# 预期：401
+POST {{baseUrl}}/api/auth/login
+Content-Type: {{contentType}}
+
+{
+  "identifier": "testuser1",
+  "password": "wrong-password"
+}
+
+
+### 8. 普通用户查用户列表
+# 预期：403 需要管理员权限
+GET {{baseUrl}}/api/users
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+
+### 9. 管理员查用户列表
+# 预期：200，包含 admin 与 testuser1
+GET {{baseUrl}}/api/users
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+
+### 10. 查自己（/me 别名）
+# 预期：200
+GET {{baseUrl}}/api/users/me
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+
+### 11. 普通用户查他人资料
+# 预期：403 无权查看他人资料
+GET {{baseUrl}}/api/users/{{adminLogin.response.body.$.data.user.id}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+
+### 12. 管理员查任意用户
+# 预期：200
+GET {{baseUrl}}/api/users/{{registerUser1.response.body.$.data.id}}
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+
+### 13. 查不存在的用户
+# 预期：404
+GET {{baseUrl}}/api/users/nonexistent-id
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+
+### 14. 普通用户创建标签
+# @name createTagPop
+# 预期：201
+POST {{baseUrl}}/api/tags
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "name": "pop"
+}
+
+
+### 15. 重复标签名
+# 预期：409 标签已存在
+POST {{baseUrl}}/api/tags
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "name": "pop"
+}
+
+
+### 16. 管理员创建标签
+# @name createTagRock
+# 预期：201
+POST {{baseUrl}}/api/tags
+Content-Type: {{contentType}}
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+{
+  "name": "rock"
+}
+
+
+### 17. 普通用户修改标签
+# 预期：403 需要管理员权限
+PATCH {{baseUrl}}/api/tags/{{createTagRock.response.body.$.data.id}}
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "name": "rock2"
+}
+
+
+### 18. 管理员修改标签
+# 预期：200，name = rock2
+PATCH {{baseUrl}}/api/tags/{{createTagRock.response.body.$.data.id}}
+Content-Type: {{contentType}}
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+{
+  "name": "rock2"
+}
+
+
+### 19. 标签列表
+# 预期：200，2 个标签
+GET {{baseUrl}}/api/tags
+
+
+### 20. 标签详情
+# 预期：200，musics[].music 只含 id/title/artist/cover
+GET {{baseUrl}}/api/tags/{{createTagPop.response.body.$.data.id}}
+
+
+### 21. 创建音乐（带标签）
+# @name createMusic
+# 预期：201，tags 长度 1
+POST {{baseUrl}}/api/musics
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "title": "Test Song",
+  "artist": "Test Artist",
+  "url": "https://example.com/music/1.mp3",
+  "cover": "https://example.com/cover/1.jpg",
+  "tagIds": ["{{createTagPop.response.body.$.data.id}}"]
+}
+
+
+### 22. 创建音乐 - 非法 url
+# 预期：400 参数校验失败
+POST {{baseUrl}}/api/musics
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "title": "bad",
+  "artist": "x",
+  "url": "not-a-url"
+}
+
+
+### 23. 音乐列表（公开）
+# 预期：200，1 条
+GET {{baseUrl}}/api/musics
+
+
+### 24. 按标签筛选音乐
+# 预期：200，1 条
+GET {{baseUrl}}/api/musics?tagId={{createTagPop.response.body.$.data.id}}
+
+
+### 25. 我上传的音乐
+# 预期：200，1 条
+GET {{baseUrl}}/api/musics/my
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+
+### 26. 未登录访问我的音乐
+# 预期：401
+GET {{baseUrl}}/api/musics/my
+
+
+### 27. 音乐详情
+# 预期：200
+GET {{baseUrl}}/api/musics/{{createMusic.response.body.$.data.id}}
+
+
+### 28. 注册普通用户 2（用于越权测试）
+# @name registerUser2
+# 预期：201
+POST {{baseUrl}}/api/auth/register
+Content-Type: {{contentType}}
+
+{
+  "username": "testuser2",
+  "email": "test2@qq.local",
+  "password": "test123456"
+}
+
+
+### 29. 普通用户 2 登录
+# @name loginUser2
+# 预期：200
+POST {{baseUrl}}/api/auth/login
+Content-Type: {{contentType}}
+
+{
+  "identifier": "testuser2",
+  "password": "test123456"
+}
+
+
+### 30. 非拥有者修改音乐
+# 预期：403 无权操作他人资源
+PATCH {{baseUrl}}/api/musics/{{createMusic.response.body.$.data.id}}
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser2.response.body.$.data.token}}
+
+{
+  "title": "hacked"
+}
+
+
+### 31. 非拥有者删除音乐
+# 预期：403
+DELETE {{baseUrl}}/api/musics/{{createMusic.response.body.$.data.id}}
+Authorization: Bearer {{loginUser2.response.body.$.data.token}}
+
+
+### 32. 管理员修改音乐（重置标签）
+# 预期：200，title = Admin Edited，tags 长度 2
+PATCH {{baseUrl}}/api/musics/{{createMusic.response.body.$.data.id}}
+Content-Type: {{contentType}}
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+{
+  "title": "Admin Edited",
+  "tagIds": [
+    "{{createTagPop.response.body.$.data.id}}",
+    "{{createTagRock.response.body.$.data.id}}"
+  ]
+}
+
+
+### 33. 点赞（切换）
+# 预期：200 liked = true
+POST {{baseUrl}}/api/likes/toggle
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "musicId": "{{createMusic.response.body.$.data.id}}"
+}
+
+
+### 34. 再次点赞（取消）
+# 预期：200 liked = false
+POST {{baseUrl}}/api/likes/toggle
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "musicId": "{{createMusic.response.body.$.data.id}}"
+}
+
+
+### 35. 第三次点赞（重新喜欢）
+# 预期：200 liked = true
+POST {{baseUrl}}/api/likes/toggle
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "musicId": "{{createMusic.response.body.$.data.id}}"
+}
+
+
+### 36. 查询是否已点赞
+# 预期：200 liked = true
+GET {{baseUrl}}/api/likes/check/{{createMusic.response.body.$.data.id}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+
+### 37. 我的喜欢列表
+# 预期：200，1 条
+GET {{baseUrl}}/api/likes
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+
+### 38. 点赞不存在的音乐
+# 预期：404 音乐不存在
+POST {{baseUrl}}/api/likes/toggle
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "musicId": "nonexistent"
+}
+
+
+### 39. 修改自己的用户名
+# 预期：200
+PATCH {{baseUrl}}/api/users/{{registerUser1.response.body.$.data.id}}
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "username": "testuser1-renamed"
+}
+
+
+### 40. 改密码 - 缺少 currentPassword
+# 预期：400 本人修改密码必须提供 currentPassword
+PATCH {{baseUrl}}/api/users/{{registerUser1.response.body.$.data.id}}/password
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "newPassword": "newpass123"
+}
+
+
+### 41. 改密码 - 旧密码错误
+# 预期：400 旧密码错误
+PATCH {{baseUrl}}/api/users/{{registerUser1.response.body.$.data.id}}/password
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "currentPassword": "wrong",
+  "newPassword": "newpass123"
+}
+
+
+### 42. 改密码 - 成功
+# 预期：200 密码修改成功
+PATCH {{baseUrl}}/api/users/{{registerUser1.response.body.$.data.id}}/password
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "currentPassword": "test123456",
+  "newPassword": "newpass123"
+}
+
+
+### 43. 新密码登录
+# 预期：200
+POST {{baseUrl}}/api/auth/login
+Content-Type: {{contentType}}
+
+{
+  "identifier": "testuser1-renamed",
+  "password": "newpass123"
+}
+
+
+### 44. 普通用户改角色
+# 预期：403 需要管理员权限
+PATCH {{baseUrl}}/api/users/{{registerUser1.response.body.$.data.id}}/role
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "role": "ADMIN"
+}
+
+
+### 45. 管理员提升角色
+# 预期：200 role = ADMIN
+PATCH {{baseUrl}}/api/users/{{registerUser1.response.body.$.data.id}}/role
+Content-Type: {{contentType}}
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+{
+  "role": "ADMIN"
+}
+
+
+### 46. 管理员降回普通用户
+# 预期：200 role = USER
+PATCH {{baseUrl}}/api/users/{{registerUser1.response.body.$.data.id}}/role
+Content-Type: {{contentType}}
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+{
+  "role": "USER"
+}
+
+
+### 47. 无效 token
+# 预期：401 令牌无效或已过期
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer invalid.token.here
+
+
+### 48. 未知路由
+# 预期：404 接口不存在
+GET {{baseUrl}}/api/not-exist
+
+
+### 49. 管理员删除标签
+# 预期：200
+DELETE {{baseUrl}}/api/tags/{{createTagRock.response.body.$.data.id}}
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+
+### 50. 拥有者删除音乐
+# 预期：200
+DELETE {{baseUrl}}/api/musics/{{createMusic.response.body.$.data.id}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+
+### 51. 删除后查询音乐
+# 预期：404 音乐不存在
+GET {{baseUrl}}/api/musics/{{createMusic.response.body.$.data.id}}
+
+
+### 52. 关注：用户 1 关注用户 2
+# @name toggleFollow
+# 预期：200 following = true
+POST {{baseUrl}}/api/follows/toggle
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "userId": "{{registerUser2.response.body.$.data.id}}"
+}
+
+
+### 53. 查询是否已关注用户 2
+# 预期：200 following = true
+GET {{baseUrl}}/api/follows/check/{{registerUser2.response.body.$.data.id}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+
+### 54. 用户 1 的关注列表
+# 预期：200，1 条，following.username = testuser2
+GET {{baseUrl}}/api/follows/following
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+
+### 55. 用户 2 的粉丝列表
+# 预期：200，1 条，follower.username = testuser1-renamed
+GET {{baseUrl}}/api/follows/followers
+Authorization: Bearer {{loginUser2.response.body.$.data.token}}
+
+
+### 56. 用户信息中的粉丝/关注数
+# 预期：200，_count.following = 1
+GET {{baseUrl}}/api/users/me
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+
+### 57. 关注自己
+# 预期：400 不能关注自己
+POST {{baseUrl}}/api/follows/toggle
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "userId": "{{registerUser1.response.body.$.data.id}}"
+}
+
+
+### 58. 取消关注
+# 预期：200 following = false
+POST {{baseUrl}}/api/follows/toggle
+Content-Type: {{contentType}}
+Authorization: Bearer {{loginUser1.response.body.$.data.token}}
+
+{
+  "userId": "{{registerUser2.response.body.$.data.id}}"
+}
+
+
+### 59. 未登录查看关注列表
+# 预期：401
+GET {{baseUrl}}/api/follows/following
+
+
+### ========== 以下为测试数据清理 ==========
+
+### 60. 清理用户 1
+# 预期：200
+DELETE {{baseUrl}}/api/users/{{registerUser1.response.body.$.data.id}}
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+
+### 61. 清理用户 2
+# 预期：200
+DELETE {{baseUrl}}/api/users/{{registerUser2.response.body.$.data.id}}
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+
+### 62. 清理标签
+# 预期：200
+DELETE {{baseUrl}}/api/tags/{{createTagPop.response.body.$.data.id}}
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
+
+
+### 63. 确认清理结果
+# 预期：musics / tags 为空数组，users 只剩 admin
+GET {{baseUrl}}/api/musics
+
+
+### 64. 确认标签已清空
+GET {{baseUrl}}/api/tags
+
+
+### 65. 确认用户只剩 admin
+GET {{baseUrl}}/api/users
+Authorization: Bearer {{adminLogin.response.body.$.data.token}}
