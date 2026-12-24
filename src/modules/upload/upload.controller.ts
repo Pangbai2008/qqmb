@@ -6,7 +6,7 @@ import { catchAsync } from '../../utils/error';
 import { ok, created } from '../../utils/response';
 
 const uploadDir = path.join(process.cwd(), 'uploads');
-fs.mkdirSync(uploadDir, { recursive: true });
+// fs.mkdirSync(uploadDir, { recursive: true });
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, uploadDir),
