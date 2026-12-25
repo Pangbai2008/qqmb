@@ -1,6 +1,6 @@
 import { AppError } from './error';
 
-const REQUIRED_VARS = ['DATABASE_URL', 'JWT_SECRET'] as const;
+const REQUIRED_VARS = ['DATABASE_URL', 'JWT_SECRET', 'SUPABASE_URL', 'SUPABASE_SECRET_KEY'] as const;
 
 export function validateEnv() {
   for (const key of REQUIRED_VARS) {
